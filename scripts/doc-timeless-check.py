@@ -22,13 +22,14 @@ inventory certifies nothing). Exit 3 = usage error.
                                         # and runs the real entry: 1 = found, 3 = blind
 
 Codes:
-  T1  one of the terms in TERMS — a word that anchors the page to a point in time
+  T1  one of the terms in TERMS (per language, `doc-timeless-terms-<code>.py`) — a word that anchors
+      the page to a point in time
   T2  a version equal to the one this repository declares TODAY (an earlier release is
       a historical floor and passes). With no declaration to compare against, T2 does
       not run, and the summary line names the codes that did — a green states its scope
       instead of implying four checks ran when three did
   T3  `Measured` without a date after it
-  T4  a date that no evidentiary verb introduces
+  T4  a date that no evidentiary verb introduces (ANCHOR_VERBS, per language)
 
 What this does NOT do: detect a stale count. `45 of 81 scripts` is indistinguishable
 from prose holding two numbers, and a heuristic that guessed would produce the most
@@ -41,6 +42,7 @@ inline code, HTML comments and link targets. All are masked before any check run
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
@@ -48,41 +50,36 @@ from pathlib import Path
 
 MARKER = re.compile(r"^<!--\s*doc-check:\s*timeless\s*-->\s*$")
 
-# Google developer documentation style guide, "Timeless documentation", transcribed from
-# that page. Each entry is one term; the multi-word ones are written as they are read.
-TERMS: tuple[str, ...] = (
-    "as of this writing",
-    "currently",
-    "does not yet",
-    "eventually",
-    "existing",
-    "in the future",
-    "future",
-    "latest",
-    "newer",
-    "new",
-    "now",
-    "older",
-    "old",
-    "presently",
-    "at present",
-    "soon",
-)
+def _load_languages() -> dict:
+    """{code: module} for every `doc-timeless-terms-<code>.py` beside this script.
 
-# A date earns its place by saying what happened on it. These are the verbs that do that.
-ANCHOR_VERBS: tuple[str, ...] = (
-    "measured",
-    "verified",
-    "audited",
-    "transcribed",
-    "observed",
-    "checked",
-    "tested",
-    "read",
-    "released",
-    "tagged",
-    "cleaned",
-)
+    The words that age and the verbs that anchor a date are language data, one file per language
+    (the English ones are Google's style guide, transcribed). Without any, no term and no verb
+    is known: the run stops blind (exit 3) instead of reporting a page it cannot judge.
+    """
+    here = Path(__file__).resolve().parent
+    found = {}
+    for path in sorted(here.glob("doc-timeless-terms-*.py")):
+        code = path.stem[len("doc-timeless-terms-"):]
+        spec = importlib.util.spec_from_file_location(f"doc_timeless_terms_{code}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        missing = [n for n in ("TERMS", "ANCHOR_VERBS") if not hasattr(module, n)]
+        if missing:
+            print(f"doc-timeless-check.py: {path.name} defines no {', '.join(missing)}", file=sys.stderr)
+            raise SystemExit(3)
+        found[code] = module
+    if not found:
+        print(f"doc-timeless-check.py: no doc-timeless-terms-<language>.py beside {Path(__file__).name}: "
+              "blind, not a pass", file=sys.stderr)
+        raise SystemExit(3)
+    return found
+
+
+LANGUAGES = _load_languages()
+# The union over every language: a page is judged by all of them, so a bilingual page needs no flag.
+TERMS: tuple[str, ...] = tuple(t for module in LANGUAGES.values() for t in module.TERMS)
+ANCHOR_VERBS: tuple[str, ...] = tuple(v for module in LANGUAGES.values() for v in module.ANCHOR_VERBS)
 
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 SEMVER = re.compile(r"\bv?\d+\.\d+\.\d+(?:[-.][0-9A-Za-z][0-9A-Za-z-]*)*\b")
