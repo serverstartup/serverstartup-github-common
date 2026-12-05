@@ -1,0 +1,24 @@
+name: doc-check
+description: >-
+  Run the documentation detectors over the calling repository. Fails on a finding (1) or a blind
+  detector (3); passes with a warning when no detector had anything to inspect (2).
+runs:
+  using: composite
+  steps:
+    - name: Documentation detectors
+      shell: bash
+      env:
+        # The first line of the report names the version that ran: the ref the caller pinned.
+        DOC_CHECK_VERSION: ${{ github.action_ref }}
+      run: |
+        # Python exits 2 when it cannot open a script, the code the runner uses for "nothing
+        # inspected": a missing runner must fail here, never pass as that.
+        runner="$GITHUB_ACTION_PATH/../../scripts/doc-check.py"
+        [ -f "$runner" ] || { echo "::error title=doc-check::no runner at $runner"; exit 3; }
+        python3 "$runner" --repo "$GITHUB_WORKSPACE" && exit 0
+        rc=$?
+        if [ "$rc" -eq 2 ]; then
+          echo "::warning title=doc-check::nothing inspected: no page is marked for the how-to or timeless detector and none holds a Mermaid diagram"
+          exit 0
+        fi
+        exit "$rc"

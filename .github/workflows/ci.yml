@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  doc-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # The action from this commit, over this repository. The runner asks every detector for its
+      # self-test before the real run, so a detector that stopped finding its planted defect
+      # fails here (exit 3) before any consumer pins this version.
+      - name: Documentation detectors
+        uses: ./actions/doc-check
