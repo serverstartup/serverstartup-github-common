@@ -822,7 +822,7 @@ class Step:
             self.skip_reason = f"unresolved CI expression(s): {', '.join(sorted(set(unresolved)))}"
             return
         # Blanked, `${{ steps.a.outputs.dir }}` became Path(""), the repository root — the
-        # place #993 says a step with a working-directory must never run from.
+        # place a step with a working-directory must never run from.
         if self.working_directory and not resolvable(str(self.working_directory)):
             self.skip_reason = (f"unresolved CI expression in working-directory "
                                 f"'{self.working_directory}'")
