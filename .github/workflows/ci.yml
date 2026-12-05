@@ -14,6 +14,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # Running a script writes `__pycache__/` beside it, and `git add -A` then commits it: it
+      # happened in v0.1.3 and v0.1.4. A published tree must hold the scripts and nothing else.
+      - name: No generated files are tracked
+        run: |
+          stray=$(git ls-files | grep -E '(^|/)__pycache__/|\.pyc$' || true)
+          if [ -n "$stray" ]; then
+            echo "Tracked files Python generated:"
+            echo "$stray"
+            exit 1
+          fi
       # The action from this commit, over this repository. The runner asks every detector for its
       # self-test before the real run, so a detector that stopped finding its planted defect
       # fails here (exit 3) before any consumer pins this version.

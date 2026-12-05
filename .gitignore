@@ -1,1 +1,4 @@
 .vscode/
+# Python writes these beside any script it runs; two were once committed by mistake (v0.1.3, v0.1.4)
+__pycache__/
+*.pyc
