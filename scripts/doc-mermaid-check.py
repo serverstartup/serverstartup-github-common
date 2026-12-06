@@ -8,11 +8,21 @@ has exactly one colour triplet and a colour triplet has exactly one role name, s
     doc-mermaid-check.py [PATH ...]        # default: every tracked *.md of the repository at the cwd
 
 Exit 0 = conformant. Exit 1 = findings, one per line as `file:line  CODE  detail`.
-Exit 2 = the scan found no fences at all (positive control: a green run over an
-empty inventory certifies nothing). Exit 3 = blind: an unknown option, a path that
-does not exist, or no git repository at or above the working directory.
+Exit 2 = nothing was checked: the scan found no fences at all, or every fence it found is
+exempt (positive control: a green run over an empty inventory certifies nothing).
+Exit 3 = blind: an unknown option, a path that does not exist, or no git repository at or
+above the working directory.
 
-    doc-mermaid-check.py --self-test       # plants INIT-MISSING, INIT-PIN in a throwaway repo
+A diagram whose colour does not mean what the seven roles mean opts out, one fence at a time,
+with a line of its own inside the fence, after the diagram-type line:
+
+    %% doc-mermaid: exempt — the colour marks the layer, not the role
+
+The reason is required (EXEMPT-REASON when it is missing or too short). An exempt fence is not
+checked at all; the run counts them and names the pages that hold them, so an exemption is a
+visible, reviewable line and never a silent pass. A marker outside a fence exempts nothing.
+
+    doc-mermaid-check.py --self-test       # plants INIT-MISSING, INIT-PIN, EXEMPT-REASON in a throwaway repo
                                            # and runs the real entry: 1 = found, 3 = blind
 """
 
@@ -39,6 +49,11 @@ BAND = "fill:#fcfcfa,stroke:#b8b2a8,stroke-dasharray:4 4,color:#5a5248"
 PIN = ('"theme":"base"', '"lineColor":"#5a5248"', '"edgeLabelBackground":"#f4f2ee"')
 # `classDef` is a parse error in these kinds, so their init block is the only lever.
 KIND_KEYS = {"sequence": "actorBkg", "gantt": "taskBkgColor"}
+
+# One fence opts out with this line inside it. The reason is whatever follows the keyword, minus the
+# separator; it must say something (EXEMPT_MIN characters), so "x" or "-" is not a reason.
+EXEMPT = re.compile(r"^\s*%%\s*doc-mermaid:\s*exempt\b(?P<why>.*)$")
+EXEMPT_MIN = 10
 
 FENCE = re.compile(r"^\s*```+\s*mermaid\s*$", re.I)
 CLOSE = re.compile(r"^\s*```+\s*$")
@@ -95,8 +110,24 @@ def _kind(body: list[str]) -> str:
     return "flowchart"
 
 
+def exemption(start: int, body: list[str]) -> tuple[int, str] | None:
+    """(line, reason) of the exemption marker inside one fence, or None when it carries none."""
+    for n, ln in enumerate(body, start=start + 1):
+        m = EXEMPT.match(ln)
+        if m:
+            return n, m.group("why").strip(" \t—–-:")
+    return None
+
+
 def check_block(start: int, body: list[str], legend: str | None) -> list[tuple[int, str, str]]:
     f: list[tuple[int, str, str]] = []
+    mark = exemption(start, body)
+    if mark is not None:
+        line, why = mark
+        if len(why) < EXEMPT_MIN:
+            return [(line, "EXEMPT-REASON", f"an exemption needs its reason, at least {EXEMPT_MIN} "
+                                            "characters, after the keyword")]
+        return []
     kind = _kind(body)
     text = "\n".join(body)
 
@@ -160,6 +191,12 @@ def check_block(start: int, body: list[str], legend: str | None) -> list[tuple[i
     return f
 
 
+def exempt_blocks(lines: list[str]) -> int:
+    """How many fences of one page are validly exempt: a reason is given, so they were not checked."""
+    return sum(1 for start, body, _legend in _blocks(lines)
+               if (m := exemption(start, body)) is not None and len(m[1]) >= EXEMPT_MIN)
+
+
 def check_page_lines(lines: list[str]) -> tuple[int, list[tuple[int, str, str]]]:
     """(fences found, findings) for one page's lines."""
     blocks = 0
@@ -170,8 +207,10 @@ def check_page_lines(lines: list[str]) -> tuple[int, list[tuple[int, str, str]]]
     return blocks, found
 
 
-#: The files the self-test plants in its throwaway repository: a page with two kinds of defect, a
-#: fence with no init block and one whose init block pins nothing. Never written to the working tree.
+#: The files the self-test plants in its throwaway repository: a page with the defects the style sheet
+#: names (a fence with no init block, one whose init block pins nothing), an exemption with no
+#: reason, and a fence validly exempt that would otherwise fail, which must stay quiet. Never
+#: written to the working tree.
 SELF_TEST_FILES = {"docs/planted.md": """# Planted
 
 ```mermaid
@@ -184,8 +223,23 @@ flowchart LR
 flowchart LR
   A --> B
 ```
+
+```mermaid
+flowchart LR
+  %% doc-mermaid: exempt
+  A --> B
+```
+
+```mermaid
+flowchart LR
+  %% doc-mermaid: exempt — planted: a reason, so this fence is not checked
+  A --> B
+```
 """}
-SELF_TEST_CODES = {"INIT-MISSING", "INIT-PIN"}
+SELF_TEST_CODES = {"INIT-MISSING", "INIT-PIN", "EXEMPT-REASON"}
+#: The planted fence that is validly exempt: it carries no init block, so it would be an INIT-MISSING
+#: if the exemption were not honoured. The self-test requires it to produce nothing.
+SELF_TEST_QUIET = "docs/planted.md"
 
 def self_test() -> int:
     """Plant SELF_TEST_FILES in a throwaway git repository and run the real entry over it.
@@ -225,9 +279,17 @@ def self_test() -> int:
         os.environ.update(saved_env)
     found = {m.group(1) for m in re.finditer(r"(?m)^\S+:\d+  (\S+)  ", out.getvalue())}
     missed = SELF_TEST_CODES - found
-    if code != 1 or missed:
+    # The validly exempt fence is the last one planted: any finding on a line at or after it means the
+    # exemption was not honoured and the detector would flag what it was told to leave alone.
+    page = SELF_TEST_FILES[SELF_TEST_QUIET].split("\n")
+    quiet_from = max(i for i, ln in enumerate(page, 1) if ln.startswith("```mermaid"))
+    leaked = [int(m.group(1)) for m in re.finditer(r"(?m)^\S*planted\.md:(\d+)  ", out.getvalue())
+              if int(m.group(1)) >= quiet_from]
+    if code != 1 or missed or leaked:
         print(f"doc-mermaid-check: self-test: planted {sorted(SELF_TEST_CODES)}, real entry answered {code}, "
-              f"missed {sorted(missed)} (blind)", file=sys.stderr)
+              f"missed {sorted(missed)}"
+              + (f", flagged the exempt fence at line(s) {leaked}" if leaked else "")
+              + " (blind)", file=sys.stderr)
         sys.stderr.write(err.getvalue())
         return 3
     print(f"doc-mermaid-check: self-test: planted {sorted(SELF_TEST_CODES)}, found all", file=sys.stderr)
@@ -268,6 +330,8 @@ def main(argv: list[str]) -> int:
 
     findings: list[str] = []
     blocks = 0
+    exempt = 0
+    exempt_in: dict[Path, int] = {}
     read = 0
     absent = 0
     unreadable = 0
@@ -287,6 +351,10 @@ def main(argv: list[str]) -> int:
         read += 1
         page_blocks, page_findings = check_page_lines(lines)
         blocks += page_blocks
+        page_exempt = exempt_blocks(lines)
+        if page_exempt:
+            exempt += page_exempt
+            exempt_in[path] = page_exempt
         findings += [f"{path}:{line}  {code}  {detail}" for line, code, detail in page_findings]
 
     if not blocks:
@@ -298,10 +366,22 @@ def main(argv: list[str]) -> int:
         return 2
     for line in findings:
         print(line)
+    # The exemptions are named, never only counted: a page that opted out of the style sheet is a
+    # line a reviewer can read. Printed on stderr, beside the totals, so a CI log shows them.
+    note = ""
+    if exempt:
+        where = ", ".join(f"{p} ({n})" for p, n in exempt_in.items())
+        print(f"exempt: {exempt} diagram(s) opted out with `%% doc-mermaid: exempt — <reason>`: {where}",
+              file=sys.stderr)
+        note = f"; {exempt} exempt"
+    if blocks == exempt and not findings:
+        print(f"every one of the {blocks} fence(s) is exempt — nothing was checked, so nothing "
+              "is certified", file=sys.stderr)
+        return 2
     unread = f"; {absent} {missing}, not read" if absent else ""
     if unreadable:
         unread += f"; {unreadable} page(s) unreadable, not read"
-    print(f"\n{blocks} diagrams in {read} files · {len(findings)} findings{unread}",
+    print(f"\n{blocks} diagrams in {read} files · {len(findings)} findings{note}{unread}",
           file=sys.stderr)
     return 1 if findings else 0
 

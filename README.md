@@ -26,7 +26,13 @@ blind. The action:
 
 - fails when a detector reports a finding, or when one is blind;
 - passes with a warning when no detector had anything to inspect: no page carries a detector's
-  marker and none holds a Mermaid diagram. The day such a page is added, it is checked.
+  marker and no Mermaid diagram was checked, because none is present or every one is exempt.
+  The day such a page is added, it is checked.
+
+A Mermaid diagram whose colour does not mean what the style sheet's seven roles mean (the layer of
+an architecture, the kind of a model) opts out on its own, with a line inside the fence:
+`%% doc-mermaid: exempt — <reason>`. The reason is required, the run counts the exempt diagrams and
+names their pages, and every other diagram is still checked.
 
 A repository can add a check of its own as `scripts/project-doc-<name>-check.py`. The runner
 finds it by name and runs it with the others.
