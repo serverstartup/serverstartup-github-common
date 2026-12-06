@@ -18,7 +18,7 @@ runs:
         python3 "$runner" --repo "$GITHUB_WORKSPACE" && exit 0
         rc=$?
         if [ "$rc" -eq 2 ]; then
-          echo "::warning title=doc-check::nothing inspected: no page is marked for the how-to or timeless detector and none holds a Mermaid diagram"
+          echo "::warning title=doc-check::nothing inspected: no page is marked for the how-to or timeless detector, and no Mermaid diagram was checked (none present, or every one exempt)"
           exit 0
         fi
         exit "$rc"
